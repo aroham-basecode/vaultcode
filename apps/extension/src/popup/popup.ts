@@ -4,6 +4,8 @@ import { apiGetVault, apiPutVault, hostFromUrl, titleFromHost } from '../api';
 import { APP_ORIGIN, API_BASE } from '../constants';
 import {
   clearConfig,
+  getLockMinutes,
+  sessionCommand,
   clearPendingCredential,
   getConfig,
   getMasterPasswordSession,
@@ -62,18 +64,19 @@ async function getPageState(): Promise<PageState | null> {
   return res.pageState as PageState;
 }
 
-function hostMatches(itemHost: string, pageHost: string): boolean {
-  const a = itemHost.toLowerCase();
-  const b = pageHost.toLowerCase();
-  if (a === b) return true;
-  if (b.endsWith(`.${a}`)) return true;
-  return false;
-}
-
-function pickLoginsForHost(vault: VaultBlobV1, host: string): VaultItem[] {
-  return vault.items
-    .filter((i) => i.type === 'login')
-    .filter((i) => typeof i.host === 'string' && i.host && hostMatches(i.host, host))
+function pickLoginsForPage(vault: VaultBlobV1, pageUrl: string): VaultItem[] {
+  const page = new URL(pageUrl);
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(page.hostname);
+  if (page.protocol !== 'https:' && !(page.protocol === 'http:' && loopback)) return [];
+  return vault.items.filter(item => {
+    if (item.type !== 'login') return false;
+    try {
+      const saved = item.url || (item.host && `https://${item.host}`);
+      return Boolean(saved && new URL(saved).origin === page.origin);
+    } catch {
+      return false;
+    }
+  })
     .slice()
     .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
 }
@@ -99,7 +102,8 @@ function clearResults() {
   resultsEl.innerHTML = '';
 }
 
-function renderLogin(host: string, item: VaultItem) {
+function renderLogin(page: PageState, item: VaultItem) {
+  const host = page.host;
   const wrap = document.createElement('div');
   wrap.className = 'item';
 
@@ -116,10 +120,12 @@ function renderLogin(host: string, item: VaultItem) {
   btn.textContent = 'Autofill';
   btn.addEventListener('click', async () => {
     try {
+      await ensureUnlocked();
       const result = await new Promise<any>((resolve) =>
         api.runtime.sendMessage(
           {
             type: 'VC_FILL_ACTIVE_TAB',
+            origin: new URL(page.url).origin,
             payload: { username: item.username ?? '', password: item.password ?? '' },
           },
           (v: any) => resolve(v),
@@ -166,8 +172,9 @@ async function refreshSiteList() {
   if (!mp) return;
 
   const vault = await fetchAndDecryptVault(cfg.apiBase, cfg.token, mp);
-  const matches = pickLoginsForHost(vault, pageState.host);
-  for (const m of matches.slice(0, 6)) renderLogin(pageState.host, m);
+  const matches = pickLoginsForPage(vault, pageState.url);
+  if (await getMasterPasswordSession() !== mp) return;
+  for (const m of matches.slice(0, 6)) renderLogin(pageState, m);
 }
 
 async function runAutofillTop() {
@@ -178,7 +185,7 @@ async function runAutofillTop() {
   if (!pageState?.host) throw new Error('No active host');
 
   const vault = await fetchAndDecryptVault(cfg.apiBase, cfg.token, mp);
-  const matches = pickLoginsForHost(vault, pageState.host);
+  const matches = pickLoginsForPage(vault, pageState.url);
   const top = matches[0];
   if (!top?.password) throw new Error(`No saved login for ${pageState.host}`);
 
@@ -186,6 +193,7 @@ async function runAutofillTop() {
     api.runtime.sendMessage(
       {
         type: 'VC_FILL_ACTIVE_TAB',
+        origin: new URL(pageState.url).origin,
         payload: { username: top.username ?? '', password: top.password ?? '' },
       },
       (v: any) => resolve(v),
@@ -226,11 +234,31 @@ async function runSavePending() {
   await refreshSiteList();
 }
 
+const lockSelect = el<HTMLSelectElement>('lockMinutes');
+lockSelect.addEventListener('change', () => void sessionCommand('minutes', Number(lockSelect.value)));
+let lastActivity = 0;
+function recordActivity(event: Event) {
+  if (!event.isTrusted || Date.now() - lastActivity < 300) return;
+  lastActivity = Date.now();
+  void sessionCommand('activity');
+}
+for (const type of ['pointerdown', 'pointermove', 'keydown', 'wheel']) {
+  document.addEventListener(type, recordActivity, { passive: true });
+}
+api.storage.onChanged.addListener((changes: any, area: string) => {
+  if (area === 'session' && changes.vc_master_session && !changes.vc_master_session.newValue) {
+    masterEl.value = '';
+    clearResults();
+    showMsg('Locked');
+  }
+});
+
 el<HTMLButtonElement>('openApp').addEventListener('click', () => {
   api.tabs.create({ url: APP_ORIGIN });
 });
 
 el<HTMLButtonElement>('disconnect').addEventListener('click', async () => {
+  await setMasterPasswordSession(null);
   await clearConfig();
   showMsg('Disconnected');
   await refreshSiteList();
@@ -240,6 +268,7 @@ connectManualBtn.addEventListener('click', async () => {
   try {
     const token = manualTokenEl.value.trim();
     if (!token) throw new Error('Paste your token from the web app');
+    await setMasterPasswordSession(null);
     await setConfig({ token, apiBase: API_BASE });
     manualTokenEl.value = '';
     showMsg('Connected! Now enter master password and click Unlock.');
@@ -253,8 +282,12 @@ el<HTMLButtonElement>('unlock').addEventListener('click', async () => {
   try {
     const v = masterEl.value;
     if (!v) throw new Error('Enter master password');
+    const cfg = await getConfig();
+    if (!cfg) throw new Error('Connect an account before unlocking');
+    await fetchAndDecryptVault(cfg.apiBase, cfg.token, v);
     await setMasterPasswordSession(v);
-    showMsg('Unlocked (session only)');
+    masterEl.value = '';
+    showMsg('Unlocked');
     await refreshSiteList();
   } catch (e) {
     showErr(e instanceof Error ? e.message : 'Unlock failed');
@@ -287,8 +320,7 @@ savePendingBtn.addEventListener('click', async () => {
 (async () => {
   try {
     const cfg = await getConfig();
-    const mp = await getMasterPasswordSession();
-    if (mp) masterEl.value = mp;
+    lockSelect.value = String(await getLockMinutes());
     await refreshSiteList();
     if (!cfg) {
       manualConnectEl.style.display = 'flex';

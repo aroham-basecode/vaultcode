@@ -56,15 +56,15 @@ function isAppOrigin(): boolean {
 function tryCaptureTokenFromPage() {
   if (!isAppOrigin()) return;
 
-  const script = document.createElement('script');
-  script.textContent = `(() => {
-    try {
-      const t = window.localStorage.getItem(${JSON.stringify(WEB_TOKEN_KEY)}) || '';
-      window.postMessage({ source: 'vaultcode-page', type: 'VC_WEB_TOKEN', token: t }, '*');
-    } catch {}
-  })();`;
-  (document.documentElement || document.head || document.body).appendChild(script);
-  script.remove();
+  try {
+    const token = window.localStorage.getItem(WEB_TOKEN_KEY);
+    if (token) {
+      api.runtime.sendMessage({ type: 'VC_SET_TOKEN', token });
+      tokenCaptured = true;
+    }
+  } catch {
+    // The browser may disable storage for this page.
+  }
 }
 
 function hostFromLocation(): string {
@@ -89,14 +89,6 @@ function getPageState(): PageState {
 
 let tokenCaptured = false;
 
-window.addEventListener('message', (ev) => {
-  const data: any = ev.data;
-  if (!data || data.source !== 'vaultcode-page' || data.type !== 'VC_WEB_TOKEN') return;
-  if (typeof data.token !== 'string' || !data.token) return;
-  tokenCaptured = true;
-  api.runtime.sendMessage({ type: 'VC_SET_TOKEN', token: data.token });
-});
-
 // Initial try
 tryCaptureTokenFromPage();
 
@@ -115,6 +107,10 @@ if (isAppOrigin()) {
 
 api.runtime.onMessage.addListener((msg: any, _sender: any, sendResponse: (v: any) => void) => {
   if (msg?.type === 'VC_FILL') {
+    if (window.location.origin !== msg.origin) {
+      sendResponse({ ok: false, error: 'Page changed before autofill' });
+      return;
+    }
     const p = msg.payload as FillPayload;
     const u = guessUsernameInput();
     const pw = findPasswordInput();

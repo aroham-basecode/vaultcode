@@ -48,48 +48,68 @@ export async function setConfig(cfg: StoredConfig): Promise<void> {
   await storageLocal().set({ [CFG_KEY]: cfg });
 }
 
-export async function setTokenOnly(token: string): Promise<void> {
-  if (!token) return;
-  const cur = (await storageLocal().get(CFG_KEY))[CFG_KEY] as any;
-  await storageLocal().set({
-    [CFG_KEY]: {
-      apiBase: typeof cur?.apiBase === 'string' && cur.apiBase ? cur.apiBase : API_BASE,
-      token,
-    },
-  });
-}
-
 export async function clearConfig(): Promise<void> {
   await storageLocal().remove(CFG_KEY);
 }
 
 export async function getPendingCredential(): Promise<PendingCredential | null> {
-  const res = await storageLocal().get(PENDING_KEY);
-  return (res[PENDING_KEY] as PendingCredential | undefined) ?? null;
+  await storageLocal().remove(PENDING_KEY);
+  const res = await storageSession()?.get(PENDING_KEY);
+  return (res?.[PENDING_KEY] as PendingCredential | undefined) ?? null;
 }
 
 export async function setPendingCredential(p: PendingCredential): Promise<void> {
-  await storageLocal().set({ [PENDING_KEY]: p });
+  const session = storageSession();
+  if (!session) throw new Error('Session storage is required to save a pending login');
+  await storageLocal().remove(PENDING_KEY);
+  await session.set({ [PENDING_KEY]: p });
 }
 
 export async function clearPendingCredential(): Promise<void> {
+  await storageSession()?.remove(PENDING_KEY);
   await storageLocal().remove(PENDING_KEY);
 }
 
-let masterInMemory: string | null = null;
+const alarmName = 'vc_auto_lock';
 
-export async function setMasterPasswordSession(pw: string | null): Promise<void> {
-  masterInMemory = pw;
-  const sess = storageSession();
-  if (!sess) return;
-  if (pw) await sess.set({ [MASTER_KEY]: pw });
-  else await sess.remove(MASTER_KEY);
+export async function getLockMinutes(): Promise<number> {
+  const value = (await storageLocal().get('vc_lock_minutes')).vc_lock_minutes;
+  return value === 1 || value === 15 ? value : 5;
 }
 
-export async function getMasterPasswordSession(): Promise<string | null> {
-  const sess = storageSession();
-  if (!sess) return masterInMemory;
-  const res = await sess.get(MASTER_KEY);
-  const v = (res[MASTER_KEY] as string | undefined) ?? null;
-  return typeof v === 'string' && v.length ? v : null;
+// Only the background worker writes the unlock session and its alarm.
+export async function handleSession(action: string, value?: unknown) {
+  const session = storageSession();
+  if (!session) throw new Error('Browser session storage is unavailable');
+  const stored = (await session.get(MASTER_KEY))[MASTER_KEY] as { password?: string; until?: number; token?: string; apiBase?: string } | undefined;
+  const config = await getConfig();
+  const active = config && stored?.until && stored.until > Date.now()
+    && stored.token === config.token && stored.apiBase === config.apiBase ? stored.password : null;
+  if (action === 'unlock' && !config) throw new Error('Connect an account before unlocking');
+  if (action === 'minutes') {
+    if (value !== 1 && value !== 5 && value !== 15) throw new Error('Invalid lock interval');
+    await storageLocal().set({ vc_lock_minutes: value });
+  }
+  const password = action === 'unlock' && typeof value === 'string' ? value : active;
+  if (!password || action === 'lock') {
+    await session.remove(MASTER_KEY);
+    await extApi().alarms.clear(alarmName);
+    return null;
+  }
+  if (['unlock', 'activity', 'minutes'].includes(action)) {
+    const until = Date.now() + await getLockMinutes() * 60000;
+    await session.set({ [MASTER_KEY]: { password, until, token: config?.token, apiBase: config?.apiBase } });
+    await extApi().alarms.create(alarmName, { when: until });
+  }
+  return action === 'read' ? password : true;
 }
+
+export async function sessionCommand(action: string, value?: unknown) {
+  const response = await extApi().runtime.sendMessage({ type: 'VC_SESSION', action, value });
+  if (!response?.ok) throw new Error(response?.error || 'Session unavailable');
+  return response.result;
+}
+
+export const getMasterPasswordSession = (): Promise<string | null> => sessionCommand('read');
+export const setMasterPasswordSession = (password: string | null) =>
+  sessionCommand(password ? 'unlock' : 'lock', password);

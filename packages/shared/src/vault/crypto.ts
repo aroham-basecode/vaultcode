@@ -37,6 +37,10 @@ export function deriveVaultKey(masterPassword: string, salt: Uint8Array, params?
   const r = params?.scryptR ?? 8;
   const p = params?.scryptP ?? 1;
   const dkLen = params?.dkLen ?? 32;
+  if (![N, r, p].every(Number.isSafeInteger) || N < 2 || r < 1 || p < 1 ||
+      N * r > 2 ** 21 || N * r * p > 2 ** 22 || dkLen !== 32 || salt.length !== 16) {
+    throw new Error('Unsupported vault key parameters');
+  }
   return scrypt(textEncoder.encode(masterPassword), salt, { N, r, p, dkLen });
 }
 
@@ -45,6 +49,7 @@ export function encryptVault(
   masterPassword: string,
   params?: VaultCryptoParams,
 ): EncryptedVaultV1 {
+  if (!masterPassword) throw new Error('Master password required');
   const salt = randomBytes(16);
   const key = deriveVaultKey(masterPassword, salt, params);
   const nonce = randomBytes(24);
@@ -80,10 +85,10 @@ export function decryptVault(payload: EncryptedVaultV1, masterPassword: string):
   const nonce = b64decode(payload.cipher.nonceB64);
   const ciphertext = b64decode(payload.ciphertextB64);
 
-  const key = scrypt(textEncoder.encode(masterPassword), salt, {
-    N: payload.kdf.N,
-    r: payload.kdf.r,
-    p: payload.kdf.p,
+  const key = deriveVaultKey(masterPassword, salt, {
+    scryptN: payload.kdf.N,
+    scryptR: payload.kdf.r,
+    scryptP: payload.kdf.p,
     dkLen: payload.kdf.dkLen,
   });
 

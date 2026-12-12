@@ -6,6 +6,7 @@ require dirname(dirname(__DIR__)) . '/config-vault.php';
 
 ini_set('display_errors', '0');
 ini_set('log_errors', '1');
+ini_set('zend.exception_ignore_args', '1');
 
 $__logDir = dirname(__DIR__) . '/logs';
 if (!is_dir($__logDir)) {
@@ -43,7 +44,14 @@ register_shutdown_function(static function (): void {
 });
 
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: ' . (getenv('CORS_ORIGIN') ?: '*'));
+header('Cache-Control: no-store');
+header('X-Content-Type-Options: nosniff');
+header('Vary: Origin');
+$origin = $_SERVER['HTTP_ORIGIN'] ?? '';
+$allowed = getenv('CORS_ORIGIN') ?: 'https://vault.arohamtech.com,http://127.0.0.1:3000,http://localhost:3000';
+if ($origin !== '' && in_array($origin, array_map('trim', explode(',', $allowed)), true)) {
+  header('Access-Control-Allow-Origin: ' . $origin);
+}
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
 header('Access-Control-Allow-Methods: GET, POST, PUT, OPTIONS');
 
@@ -282,6 +290,14 @@ function send_otp_email(string $email, string $otp, string $purpose): void {
 }
 
 function create_otp(mysqli $conn, string $userId, string $purpose, int $ttlSeconds = 600): string {
+  $conn->begin_transaction();
+  db_fetch_one($conn, 'SELECT id FROM users WHERE id = ? FOR UPDATE', 's', [$userId]);
+  $recent = db_fetch_one($conn, 'SELECT COUNT(*) AS n FROM auth_otps WHERE user_id = ? AND purpose = ? AND created_at > DATE_SUB(NOW(3), INTERVAL 15 MINUTE)', 'ss', [$userId, $purpose]);
+  if ((int)$recent['n'] >= 5) {
+    $conn->rollback();
+    return '';
+  }
+  db_exec($conn, 'UPDATE auth_otps SET used_at = NOW(3) WHERE user_id = ? AND purpose = ? AND used_at IS NULL', 'ss', [$userId, $purpose]);
   $code = otp_code();
   $hash = otp_hash($code);
   $id = nanoid32();
@@ -291,21 +307,26 @@ function create_otp(mysqli $conn, string $userId, string $purpose, int $ttlSecon
     'ssssi',
     [$id, $userId, $purpose, $hash, $ttlSeconds],
   );
+  $conn->commit();
   return $code;
 }
 
 function consume_otp(mysqli $conn, string $userId, string $purpose, string $code): void {
-  $row = db_fetch_one(
-    $conn,
-    'SELECT id, code_hash FROM auth_otps WHERE user_id = ? AND purpose = ? AND used_at IS NULL AND expires_at > NOW(3) ORDER BY created_at DESC LIMIT 1',
-    'ss',
-    [$userId, $purpose],
-  );
-  if (!$row) fail('Invalid or expired code', 400);
-  $expected = (string)($row['code_hash'] ?? '');
-  $actual = otp_hash($code);
-  if (!hash_equals($expected, $actual)) fail('Invalid or expired code', 400);
-  db_exec($conn, 'UPDATE auth_otps SET used_at = NOW(3) WHERE id = ?', 's', [(string)$row['id']]);
+  $conn->begin_transaction();
+  $row = db_fetch_one($conn,
+    'SELECT id, code_hash, used_at, attempts, expires_at > NOW(3) AS fresh FROM auth_otps WHERE user_id = ? AND purpose = ? ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE',
+    'ss', [$userId, $purpose]);
+  if (!$row || $row['used_at'] !== null || !(int)$row['fresh'] || (int)$row['attempts'] >= 5) {
+    $conn->rollback();
+    fail('Invalid or expired code', 400);
+  }
+  if (!hash_equals($row['code_hash'], otp_hash($code))) {
+    db_exec($conn, 'UPDATE auth_otps SET attempts = attempts + 1 WHERE id = ?', 's', [$row['id']]);
+    $conn->commit();
+    fail('Invalid or expired code', 400);
+  }
+  db_exec($conn, 'UPDATE auth_otps SET used_at = NOW(3) WHERE id = ?', 's', [$row['id']]);
+  // The caller commits the code consumption together with the account update.
 }
 
 function b64url_encode(string $data): string {
@@ -353,7 +374,7 @@ function jwt_verify(string $token): array {
   if (!is_array($payload)) fail('Unauthorized', 401);
 
   $exp = (int)($payload['exp'] ?? 0);
-  if ($exp !== 0 && time() >= $exp) fail('Unauthorized', 401);
+  if ($exp <= time()) fail('Unauthorized', 401);
 
   return $payload;
 }
@@ -405,12 +426,8 @@ try {
     );
 
     $otp = create_otp($conn, $userId, 'verify_email');
-    send_otp_email($email, $otp, 'verify_email');
+    if ($otp !== '') send_otp_email($email, $otp, 'verify_email');
     $res = ['user' => ['id' => $userId, 'email' => $email], 'requiresVerification' => true];
-    $debug = getenv('DEBUG');
-    if ($debug === '1' || strtolower((string)$debug) === 'true') {
-      $res['otp'] = $otp;
-    }
     send_json($res);
   }
 
@@ -425,6 +442,7 @@ try {
     $userId = (string)$user['id'];
     consume_otp($conn, $userId, 'verify_email', $code);
     db_exec($conn, 'UPDATE users SET email_verified_at = NOW(3), updated_at = NOW(3) WHERE id = ?', 's', [$userId]);
+    $conn->commit();
     $token = jwt_sign(['sub' => $userId, 'email' => (string)$user['email']]);
     send_json(['user' => ['id' => $userId, 'email' => (string)$user['email']], 'token' => $token]);
   }
@@ -440,12 +458,8 @@ try {
       send_json(['sent' => false]);
     }
     $otp = create_otp($conn, (string)$user['id'], 'verify_email');
-    send_otp_email($email, $otp, 'verify_email');
+    if ($otp !== '') send_otp_email($email, $otp, 'verify_email');
     $res = ['sent' => true];
-    $debug = getenv('DEBUG');
-    if ($debug === '1' || strtolower((string)$debug) === 'true') {
-      $res['otp'] = $otp;
-    }
     send_json($res);
   }
 
@@ -457,12 +471,8 @@ try {
     $user = db_fetch_one($conn, 'SELECT id FROM users WHERE email = ? LIMIT 1', 's', [$email]);
     if (!$user) send_json(['sent' => true]);
     $otp = create_otp($conn, (string)$user['id'], 'reset_password');
-    send_otp_email($email, $otp, 'reset_password');
+    if ($otp !== '') send_otp_email($email, $otp, 'reset_password');
     $res = ['sent' => true];
-    $debug = getenv('DEBUG');
-    if ($debug === '1' || strtolower((string)$debug) === 'true') {
-      $res['otp'] = $otp;
-    }
     send_json($res);
   }
 
@@ -480,6 +490,7 @@ try {
     $hash = password_hash($newPassword, PASSWORD_BCRYPT);
     if ($hash === false) fail('Failed to hash password', 500);
     db_exec($conn, 'UPDATE users SET password_hash = ?, updated_at = NOW(3) WHERE id = ?', 'ss', [$hash, $userId]);
+    $conn->commit();
     $token = jwt_sign(['sub' => $userId, 'email' => (string)$user['email']]);
     send_json(['user' => ['id' => $userId, 'email' => (string)$user['email']], 'token' => $token]);
   }
@@ -578,19 +589,6 @@ try {
 } catch (Throwable $e) {
   error_log('CAUGHT EXCEPTION: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
   error_log($e->getTraceAsString());
-
-  $debug = getenv('DEBUG');
-  if ($debug === '1' || strtolower((string)$debug) === 'true') {
-    send_json(
-      [
-        'error' => 'Server error',
-        'message' => $e->getMessage(),
-        'file' => $e->getFile(),
-        'line' => $e->getLine(),
-      ],
-      500,
-    );
-  }
 
   fail('Server error', 500);
 }

@@ -5,17 +5,16 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   publicDir: 'public',
   build: {
     outDir: 'dist',
-    emptyOutDir: true,
+    emptyOutDir: mode !== 'content',
     sourcemap: false,
     rollupOptions: {
-      input: {
+      input: mode === 'content' ? { content: resolve(__dirname, 'src/content.ts') } : {
         popup: resolve(__dirname, 'popup.html'),
         background: resolve(__dirname, 'src/background.ts'),
-        content: resolve(__dirname, 'src/content.ts'),
       },
       output: {
         entryFileNames: (chunk: { name?: string }) => {
@@ -31,4 +30,4 @@ export default defineConfig({
       '@shared': resolve(__dirname, '../../packages/shared/src'),
     },
   },
-});
+}));

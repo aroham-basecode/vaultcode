@@ -1,21 +1,21 @@
 @import "tailwindcss";
 
 :root {
-  --vc-bg: #0b1220;
-  --vc-panel: #0f1b33;
-  --vc-panel-2: #0b1220;
-  --vc-border: #1f2d4a;
+  --vc-bg: #101c20;
+  --vc-panel: #19292e;
+  --vc-panel-2: #101c20;
+  --vc-border: #34484d;
   --vc-border-2: rgba(148, 163, 184, 0.25);
   --vc-text: #e5e7eb;
   --vc-muted: #94a3b8;
   --vc-muted-2: #64748b;
-  --vc-primary: #4f46e5;
+  --vc-primary: #0f766e;
   --background: var(--vc-bg);
   --foreground: var(--vc-text);
 }
 
 :root[data-theme='light'] {
-  --vc-bg: #f8fafc;
+  --vc-bg: #f1f5f4;
   --vc-panel: #ffffff;
   --vc-panel-2: #f1f5f9;
   --vc-border: rgba(15, 23, 42, 0.12);
@@ -23,7 +23,7 @@
   --vc-text: #0f172a;
   --vc-muted: #475569;
   --vc-muted-2: #64748b;
-  --vc-primary: #4f46e5;
+  --vc-primary: #0f766e;
   --background: var(--vc-bg);
   --foreground: var(--vc-text);
 }
@@ -45,5 +45,32 @@
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  @apply font-sans;
+}
+
+:root { color-scheme: dark; }
+:root[data-theme='light'] { color-scheme: light; }
+
+@layer components {
+  .vc-entry {
+    background: radial-gradient(ellipse at 20% 12%, rgb(20 184 166 / 0.11), transparent 52%), var(--vc-bg);
+  }
+
+  .vc-dial {
+    @apply relative mx-auto my-8 size-40 place-items-center rounded-full border border-teal-200/40 text-teal-200;
+    background: repeating-conic-gradient(from -1deg, rgb(153 246 228 / 0.55) 0deg 1deg, transparent 1deg 10deg);
+    box-shadow: 0 0 0 14px #0f172a, 0 0 0 15px rgb(94 234 212 / 0.2), 0 0 0 34px #0f172a, 0 0 0 35px rgb(94 234 212 / 0.1);
+  }
+
+  .vc-dial::before {
+    content: '';
+    @apply absolute inset-3 rounded-full border border-teal-300/30 bg-slate-900;
+  }
+
+  .vc-dial svg { @apply relative size-12; }
+}
+
+@layer base {
+  :where(button, select, input, a):focus-visible { @apply outline-2 outline-offset-2 outline-teal-500; }
+  button:enabled, select { @apply cursor-pointer; }
 }

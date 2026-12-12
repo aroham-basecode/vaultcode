@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useCallback } from 'react';
+import { useEffect, useMemo, useState, useRef, useCallback } from 'react';
 import { apiForgotPassword, apiGetVault, apiLogin, apiPutVault, apiRegister, apiResetPassword } from '../lib/api';
 import type { EncryptedVaultV1, VaultBlobV1, VaultItem } from '../lib/vault';
 import { createEmptyVault, decryptVault, encryptVault } from '../lib/vault';
@@ -56,10 +56,15 @@ function newId() {
 
 function generatePassword(length = 16): string {
   const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*';
-  const arr = typeof crypto !== 'undefined'
-    ? crypto.getRandomValues(new Uint8Array(length))
-    : Array.from({ length }, () => Math.floor(Math.random() * 256));
-  return Array.from(arr).map((b) => chars[b % chars.length]).join('');
+  const limit = 256 - (256 % chars.length);
+  let password = '';
+  while (password.length < length) {
+    const bytes = crypto.getRandomValues(new Uint8Array(length - password.length));
+    for (const byte of bytes) {
+      if (byte < limit) password += chars.charAt(byte % chars.length);
+    }
+  }
+  return password;
 }
 
 function parseCsvLine(line: string): string[] {
@@ -148,7 +153,7 @@ function downloadText(filename: string, text: string): void {
 }
 
 async function downloadZipCsv(filename: string, csvFilename: string, csvText: string, password: string): Promise<void> {
-  const writer = new ZipWriter(new BlobWriter('application/zip'), { password });
+  const writer = new ZipWriter(new BlobWriter('application/zip'), { password, encryptionStrength: 3 });
   await writer.add(csvFilename, new TextReader(csvText));
   const blob = await writer.close();
   const url = URL.createObjectURL(blob);
@@ -428,10 +433,10 @@ function AuthScreen(props: {
 
   if (fpOpen) {
     return (
-      <div className="min-h-screen bg-[var(--vc-bg)] text-[var(--vc-text)] flex items-center justify-center p-4">
+      <div className="vc-entry min-h-svh text-[var(--vc-text)] flex items-center justify-center p-4">
         <div className="w-full max-w-md">
           <div className="mb-8 flex flex-col items-center">
-            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-500 text-white shadow-lg shadow-indigo-500/30">
+            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-teal-700 text-white shadow-lg shadow-indigo-500/30">
               <IconShield />
             </div>
             <h1 className="mt-4 text-2xl font-bold text-white">VaultCode</h1>
@@ -464,9 +469,9 @@ function AuthScreen(props: {
 
             <div className="mt-3 space-y-3">
               <div>
-                <label className="text-xs font-semibold uppercase tracking-wide text-slate-400">Email</label>
+                <label className="text-sm font-medium text-[var(--vc-muted)]">Email</label>
                 <input
-                  className="mt-1.5 w-full rounded-xl bg-[var(--vc-panel-2)] border border-[var(--vc-border)] px-3 py-2.5 text-sm text-[var(--vc-text)] placeholder:text-[var(--vc-muted-2)] outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500/30 transition"
+                  className="mt-1.5 w-full rounded-xl bg-[var(--vc-panel-2)] border border-[var(--vc-border)] px-3 py-2.5 text-sm text-[var(--vc-text)] placeholder:text-[var(--vc-muted-2)] outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500/30 transition"
                   value={fpEmail}
                   onChange={(e) => setFpEmail(e.target.value)}
                   placeholder="you@example.com"
@@ -477,9 +482,9 @@ function AuthScreen(props: {
               {fpStep === 'reset' && (
                 <>
                   <div>
-                    <label className="text-xs font-semibold uppercase tracking-wide text-slate-400">Code</label>
+                    <label className="text-sm font-medium text-[var(--vc-muted)]">Code</label>
                     <input
-                      className="mt-1.5 w-full rounded-xl bg-[var(--vc-panel-2)] border border-[var(--vc-border)] px-3 py-2.5 text-sm text-[var(--vc-text)] placeholder:text-[var(--vc-muted-2)] outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500/30 transition"
+                      className="mt-1.5 w-full rounded-xl bg-[var(--vc-panel-2)] border border-[var(--vc-border)] px-3 py-2.5 text-sm text-[var(--vc-text)] placeholder:text-[var(--vc-muted-2)] outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500/30 transition"
                       value={fpCode}
                       onChange={(e) => setFpCode(e.target.value)}
                       placeholder="123456"
@@ -487,9 +492,9 @@ function AuthScreen(props: {
                     />
                   </div>
                   <div>
-                    <label className="text-xs font-semibold uppercase tracking-wide text-slate-400">New password</label>
+                    <label className="text-sm font-medium text-[var(--vc-muted)]">New password</label>
                     <input
-                      className="mt-1.5 w-full rounded-xl bg-[var(--vc-panel-2)] border border-[var(--vc-border)] px-3 py-2.5 text-sm text-[var(--vc-text)] placeholder:text-[var(--vc-muted-2)] outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500/30 transition"
+                      className="mt-1.5 w-full rounded-xl bg-[var(--vc-panel-2)] border border-[var(--vc-border)] px-3 py-2.5 text-sm text-[var(--vc-text)] placeholder:text-[var(--vc-muted-2)] outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500/30 transition"
                       value={fpNewPw}
                       onChange={(e) => setFpNewPw(e.target.value)}
                       placeholder="New password"
@@ -502,7 +507,7 @@ function AuthScreen(props: {
               {fpStep === 'request' ? (
                 <button
                   type="button"
-                  className="w-full rounded-xl bg-indigo-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-400 disabled:opacity-50 transition"
+                  className="w-full rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50 transition"
                   disabled={fpBusy}
                   onClick={() => void handleForgotRequest()}
                 >
@@ -512,7 +517,7 @@ function AuthScreen(props: {
                 <div className="space-y-2">
                   <button
                     type="button"
-                    className="w-full rounded-xl bg-indigo-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-400 disabled:opacity-50 transition"
+                    className="w-full rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50 transition"
                     disabled={fpBusy}
                     onClick={() => void handleForgotReset()}
                   >
@@ -520,7 +525,7 @@ function AuthScreen(props: {
                   </button>
                   <button
                     type="button"
-                    className="w-full text-xs font-medium text-slate-400 hover:text-slate-200 transition"
+                    className="w-full text-xs font-medium text-[var(--vc-muted)] hover:text-[var(--vc-text)] transition"
                     disabled={fpBusy}
                     onClick={() => setFpStep('request')}
                   >
@@ -532,7 +537,7 @@ function AuthScreen(props: {
               <div className="pt-2 text-center">
                 <button
                   type="button"
-                  className="text-xs font-medium text-slate-400 hover:text-slate-200 transition"
+                  className="text-xs font-medium text-[var(--vc-muted)] hover:text-[var(--vc-text)] transition"
                   onClick={() => { setFpOpen(false); props.setMode('login'); }}
                 >
                   Back to Sign In
@@ -540,7 +545,7 @@ function AuthScreen(props: {
                 <div className="mt-2">
                   <button
                     type="button"
-                    className="text-xs font-medium text-slate-400 hover:text-slate-200 transition"
+                    className="text-xs font-medium text-[var(--vc-muted)] hover:text-[var(--vc-text)] transition"
                     onClick={() => { setFpOpen(false); props.setMode('register'); }}
                   >
                     Create Account
@@ -555,27 +560,23 @@ function AuthScreen(props: {
   }
 
   return (
-    <div className="min-h-screen bg-[var(--vc-bg)] text-[var(--vc-text)] flex items-center justify-center p-4">
-      <div className="w-full max-w-md">
-        <div className="mb-8 flex flex-col items-center relative">
-          <div className="absolute right-0 top-0">
-            <button
-              type="button"
-              className="rounded-xl border border-[var(--vc-border)] bg-[var(--vc-panel)] px-3 py-2 text-xs font-medium text-[var(--vc-muted)] hover:text-[var(--vc-text)] transition"
-              onClick={toggleTheme}
-              title="Toggle theme"
-            >
-              {theme === 'dark' ? 'Light' : 'Dark'}
+    <main className="vc-entry flex min-h-svh items-center justify-center px-4 py-12 sm:px-8">
+      <div className="grid w-full max-w-4xl overflow-hidden rounded-3xl border border-[var(--vc-border)] bg-[var(--vc-panel)] shadow-xl shadow-black/10 md:grid-cols-[0.92fr_1fr]">
+        <div className="relative isolate flex flex-col justify-between overflow-hidden bg-slate-900 px-6 py-6 text-white md:min-h-[32rem] md:p-9">
+          <div className="flex items-center gap-3 text-xl font-semibold tracking-tight">
+            <span className="grid size-10 place-items-center rounded-xl bg-teal-300 text-slate-950"><IconShield /></span>
+            VaultCode
+          </div>
+          <div aria-hidden="true" className="vc-dial hidden md:grid"><IconLock /></div>
+          <p className="mt-4 max-w-64 text-lg font-medium leading-tight tracking-tight text-teal-50 md:text-3xl">End-to-end encrypted password manager</p>
+        </div>
+        <section className="p-6 sm:p-9">
+          <div className="mb-7 flex items-center justify-between gap-2">
+            <h1 className="text-2xl font-semibold tracking-tight">{props.mode === 'login' ? 'Sign in' : 'Create account'}</h1>
+            <button type="button" onClick={toggleTheme} aria-label="Toggle theme" title="Toggle theme" className="grid size-10 place-items-center rounded-full border border-[var(--vc-border)] text-[var(--vc-muted)] hover:bg-[var(--vc-panel-2)]">
+              {theme === 'dark' ? <IconSun /> : <IconMoon />}
             </button>
           </div>
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-500 text-white shadow-lg shadow-indigo-500/30">
-            <IconShield />
-          </div>
-          <h1 className="mt-4 text-2xl font-bold text-[var(--vc-text)]">VaultCode</h1>
-          <p className="mt-1 text-sm text-[var(--vc-muted)]">End-to-end encrypted password manager</p>
-        </div>
-
-        <div className="rounded-2xl bg-[var(--vc-panel)] border border-[var(--vc-border)] p-6 shadow-2xl">
           <div className="mb-5 flex rounded-xl bg-[var(--vc-panel-2)] p-1">
             {(['login', 'register'] as const).map((m) => (
               <button
@@ -583,7 +584,7 @@ function AuthScreen(props: {
                 onClick={() => props.setMode(m)}
                 className={`flex-1 rounded-lg py-2 text-sm font-medium transition-all ${
                   props.mode === m
-                    ? 'bg-indigo-500 text-white shadow'
+                    ? 'bg-teal-700 text-white shadow'
                     : 'text-[var(--vc-muted)] hover:text-[var(--vc-text)]'
                 }`}
               >
@@ -601,9 +602,9 @@ function AuthScreen(props: {
 
           <div className="space-y-4">
             <div>
-              <label className="text-xs font-semibold uppercase tracking-wide text-slate-400">Email</label>
+              <label className="text-sm font-medium text-[var(--vc-muted)]">Email</label>
               <input
-                className="mt-1.5 w-full rounded-xl bg-[var(--vc-panel-2)] border border-[var(--vc-border)] px-3 py-2.5 text-sm text-[var(--vc-text)] placeholder:text-[var(--vc-muted-2)] outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500/30 transition"
+                className="mt-1.5 w-full rounded-xl bg-[var(--vc-panel-2)] border border-[var(--vc-border)] px-3 py-2.5 text-sm text-[var(--vc-text)] placeholder:text-[var(--vc-muted-2)] outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500/30 transition"
                 value={props.email}
                 onChange={(e) => props.setEmail(e.target.value)}
                 placeholder="you@example.com"
@@ -612,10 +613,10 @@ function AuthScreen(props: {
               />
             </div>
             <div>
-              <label className="text-xs font-semibold uppercase tracking-wide text-slate-400">Password</label>
+              <label className="text-sm font-medium text-[var(--vc-muted)]">Password</label>
               <div className="relative mt-1.5">
                 <input
-                  className="w-full rounded-xl bg-[var(--vc-panel-2)] border border-[var(--vc-border)] px-3 py-2.5 pr-10 text-sm text-[var(--vc-text)] placeholder:text-[var(--vc-muted-2)] outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500/30 transition"
+                  className="w-full rounded-xl bg-[var(--vc-panel-2)] border border-[var(--vc-border)] px-3 py-2.5 pr-10 text-sm text-[var(--vc-text)] placeholder:text-[var(--vc-muted-2)] outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500/30 transition"
                   value={props.password}
                   onChange={(e) => props.setPassword(e.target.value)}
                   placeholder="••••••••"
@@ -632,7 +633,7 @@ function AuthScreen(props: {
               </div>
             </div>
             <button
-              className="w-full rounded-xl bg-indigo-500 px-4 py-2.5 text-sm font-semibold text-white shadow hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-50 transition"
+              className="w-full rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white shadow hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50 transition"
               disabled={props.busy}
               onClick={props.onSubmit}
             >
@@ -642,7 +643,7 @@ function AuthScreen(props: {
             {props.mode === 'login' && (
               <button
                 type="button"
-                className="w-full text-xs font-medium text-slate-400 hover:text-slate-200 transition"
+                className="w-full text-xs font-medium text-[var(--vc-muted)] hover:text-[var(--vc-text)] transition"
                 onClick={() => {
                   setFpOpen(true);
                   setFpStep('request');
@@ -656,9 +657,9 @@ function AuthScreen(props: {
               </button>
             )}
           </div>
-        </div>
+        </section>
       </div>
-    </div>
+    </main>
   );
 }
 
@@ -687,7 +688,7 @@ function UnlockScreen(props: {
   }
 
   return (
-    <div className="min-h-screen bg-[var(--vc-bg)] text-[var(--vc-text)] flex items-center justify-center p-4">
+    <div className="vc-entry min-h-svh text-[var(--vc-text)] flex items-center justify-center p-4">
       <div className="fixed right-4 top-4 z-20">
         <button
           type="button"
@@ -701,7 +702,7 @@ function UnlockScreen(props: {
       </div>
       <div className="w-full max-w-md">
         <div className="mb-8 flex flex-col items-center">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-500 text-white shadow-lg shadow-indigo-500/30">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-teal-700 text-white shadow-lg shadow-indigo-500/30">
             <IconShield />
           </div>
           <h1 className="mt-4 text-2xl font-bold text-[var(--vc-text)]">VaultCode</h1>
@@ -755,7 +756,7 @@ function UnlockScreen(props: {
                 Could not reach the server. Check your connection and try again.
               </div>
               <button
-                className="w-full rounded-xl bg-indigo-500 px-4 py-2.5 text-sm font-semibold text-white shadow hover:bg-indigo-400 transition"
+                className="w-full rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white shadow hover:bg-teal-800 transition"
                 onClick={props.onRetry}
               >
                 Try Again
@@ -776,7 +777,7 @@ function UnlockScreen(props: {
                 <div className="relative mt-1.5">
                   <input
                     autoFocus
-                    className="w-full rounded-xl bg-[var(--vc-panel-2)] border border-[var(--vc-border)] px-3 py-2.5 pr-10 text-sm text-[var(--vc-text)] placeholder:text-[var(--vc-muted-2)] outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500/30 transition"
+                    className="w-full rounded-xl bg-[var(--vc-panel-2)] border border-[var(--vc-border)] px-3 py-2.5 pr-10 text-sm text-[var(--vc-text)] placeholder:text-[var(--vc-muted-2)] outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500/30 transition"
                     type={showPw ? 'text' : 'password'}
                     value={props.password}
                     onChange={(e) => props.setPassword(e.target.value)}
@@ -803,7 +804,7 @@ function UnlockScreen(props: {
                 )}
               </div>
               <button
-                className="w-full rounded-xl bg-indigo-500 px-4 py-2.5 text-sm font-semibold text-white shadow hover:bg-indigo-400 transition"
+                className="w-full rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white shadow hover:bg-teal-800 transition"
                 onClick={props.hasVault ? props.onUnlock : props.onCreate}
               >
                 {props.hasVault ? 'Unlock Vault' : 'Create Vault'}
@@ -1086,7 +1087,7 @@ function AddLoginForm(props: {
           <label className="text-xs font-semibold uppercase tracking-wide text-[var(--vc-muted)]">Password</label>
           <div className="relative mt-1.5">
             <input
-              className="w-full rounded-xl bg-[var(--vc-panel-2)] border border-[var(--vc-border)] px-3 py-2.5 pr-16 text-sm text-[var(--vc-text)] placeholder:text-[var(--vc-muted-2)] outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500/30 transition font-mono"
+              className="w-full rounded-xl bg-[var(--vc-panel-2)] border border-[var(--vc-border)] px-3 py-2.5 pr-16 text-sm text-[var(--vc-text)] placeholder:text-[var(--vc-muted-2)] outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500/30 transition font-mono"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
@@ -1124,7 +1125,7 @@ function AddLoginForm(props: {
         <FormField label="Host / IP" value={host} onChange={setHost} placeholder="e.g. 192.168.1.1" />
         <FormField label="Login URL" value={url} onChange={setUrl} placeholder="https://example.com/login" />
         <button
-          className="w-full rounded-xl bg-indigo-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-400 disabled:opacity-40 disabled:cursor-not-allowed transition"
+          className="w-full rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-40 disabled:cursor-not-allowed transition"
           disabled={!title.trim()}
           onClick={handleSave}
         >
@@ -1142,7 +1143,7 @@ function FormField({ label, value, onChange, placeholder }: {
     <div>
       <label className="text-xs font-semibold uppercase tracking-wide text-[var(--vc-muted)]">{label}</label>
       <input
-        className="mt-1.5 w-full rounded-xl bg-[var(--vc-panel-2)] border border-[var(--vc-border)] px-3 py-2.5 text-sm text-[var(--vc-text)] placeholder:text-[var(--vc-muted-2)] outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500/30 transition"
+        className="mt-1.5 w-full rounded-xl bg-[var(--vc-panel-2)] border border-[var(--vc-border)] px-3 py-2.5 text-sm text-[var(--vc-text)] placeholder:text-[var(--vc-muted-2)] outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500/30 transition"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
@@ -1158,9 +1159,21 @@ function VaultScreen(props: {
   onDelete: (id: string) => void;
   onClearAll: () => Promise<void>;
   onImportRows: (items: VaultItem[]) => Promise<void>;
+  lockMinutes: number;
+  changeLockMinutes: (minutes: number) => void;
   onLock: () => void;
   onLogout: () => void;
 }) {
+  const exportDialog = useRef<HTMLDialogElement>(null);
+  const exportKind = useRef<'logins' | 'backup'>('logins');
+  const [exportError, setExportError] = useState('');
+  const [exportBusy, setExportBusy] = useState(false);
+  function openExport(kind: 'logins' | 'backup') {
+    exportKind.current = kind;
+    setExportError('');
+    exportDialog.current?.showModal();
+  }
+
   const [search, setSearch] = useState('');
   const [importError, setImportError] = useState<string | null>(null);
   const [importOk, setImportOk] = useState(false);
@@ -1222,28 +1235,59 @@ function VaultScreen(props: {
 
   return (
     <div className="min-h-screen bg-[var(--vc-bg)] text-[var(--vc-text)]">
+      <dialog ref={exportDialog} aria-labelledby="export-title"
+        onClose={e => e.currentTarget.querySelector('form')?.reset()}
+        className="fixed inset-0 m-auto w-[min(24rem,90vw)] rounded-2xl border border-[var(--vc-border)] bg-[var(--vc-panel)] p-6 text-[var(--vc-text)] backdrop:bg-black/65">
+        <form onSubmit={async e => {
+          e.preventDefault();
+          if (exportBusy) return;
+          const form = e.currentTarget;
+          const password = String(new FormData(form).get('password') || '');
+          const name = 'vaultcode-' + exportKind.current + '-' + new Date().toISOString().slice(0, 10);
+          setExportBusy(true);
+          try {
+            await downloadZipCsv(name + '.zip', name + '.csv', buildLoginsCsv(props.vault.items), password);
+            exportDialog.current?.close();
+          } catch {
+            setExportError('Download failed. Please try again.');
+          } finally {
+            setExportBusy(false);
+          }
+        }}>
+          <h2 id="export-title" className="text-xl font-semibold">Export encrypted ZIP</h2>
+          <label className="mt-4 block text-sm">Backup password (12 characters minimum)
+            <input name="password" type="password" autoComplete="new-password" required minLength={12}
+              className="mt-2 w-full rounded-lg border border-[var(--vc-border)] bg-[var(--vc-panel-2)] p-2" />
+          </label>
+          {exportError && <p role="alert" className="mt-2 text-sm">{exportError}</p>}
+          <div className="mt-5 flex justify-end gap-4">
+            <button type="button" onClick={() => exportDialog.current?.close()}>Cancel</button>
+            <button disabled={exportBusy} className="rounded-lg bg-teal-700 px-3 py-2 text-white">Download ZIP</button>
+          </div>
+        </form>
+      </dialog>
       <header className="sticky top-0 z-10 border-b border-[var(--vc-border-2)] bg-[var(--vc-bg)]/95 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-2.5">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-2 mr-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-500 text-white">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-700 text-white">
               <IconShield />
             </div>
             <span className="font-bold text-[var(--vc-text)] hidden sm:block">VaultCode</span>
           </div>
 
-          <div className="relative flex-1 max-w-sm">
+          <div className="relative min-w-36 flex-1 lg:max-w-sm">
             <div className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500">
               <IconSearch />
             </div>
             <input
-              className="w-full rounded-xl bg-[var(--vc-panel)] border border-[var(--vc-border)] pl-9 pr-3 py-2 text-sm text-[var(--vc-text)] placeholder:text-[var(--vc-muted-2)] outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500/30 transition"
+              className="w-full rounded-xl bg-[var(--vc-panel)] border border-[var(--vc-border)] pl-9 pr-3 py-2 text-sm text-[var(--vc-text)] placeholder:text-[var(--vc-muted-2)] outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500/30 transition"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search logins…"
             />
           </div>
 
-          <div className="ml-auto flex items-center gap-2">
+          <div className="flex w-full flex-wrap items-center gap-2 lg:ml-auto lg:w-auto">
             <button
               type="button"
               className="rounded-xl border border-[var(--vc-border)] bg-[var(--vc-panel)] p-2 text-[var(--vc-muted)] hover:text-[var(--vc-text)] transition"
@@ -1256,14 +1300,7 @@ function VaultScreen(props: {
             <button
               type="button"
               className="rounded-xl border border-[var(--vc-border)] bg-[var(--vc-panel)] p-2 text-[var(--vc-muted)] hover:text-[var(--vc-text)] transition"
-              onClick={async () => {
-                const csv = buildLoginsCsv(props.vault.items);
-                const stamp = new Date().toISOString().slice(0, 10);
-                const suggested = (typeof window !== 'undefined' && window.localStorage.getItem('pm_master_pw_hint')) || '';
-                const pw = window.prompt('Set a password for the ZIP file (keep it safe).', suggested) ?? '';
-                if (!pw) return;
-                await downloadZipCsv(`vaultcode-logins-${stamp}.zip`, `vaultcode-logins-${stamp}.csv`, csv, pw);
-              }}
+              onClick={() => openExport('logins')}
               title="Export ZIP (Password)"
               aria-label="Export ZIP (Password)"
             >
@@ -1308,6 +1345,12 @@ function VaultScreen(props: {
                 Clear All
               </button>
             )}
+            <label className="flex items-center gap-2 text-sm">
+              Auto-lock
+              <select className="rounded-lg border border-[var(--vc-border)] bg-[var(--vc-panel)] px-1 py-2 text-xs" aria-label="Auto-lock after inactivity" value={props.lockMinutes} onChange={(e) => props.changeLockMinutes(Number(e.target.value))}>
+                {[1, 5, 15].map((m) => <option key={m} value={m}>{m} min</option>)}
+              </select>
+            </label>
             <button
               onClick={props.onLock}
               className="rounded-xl border border-[var(--vc-border)] bg-[var(--vc-panel)] px-3 py-2 text-xs font-medium text-[var(--vc-muted)] hover:text-[var(--vc-text)] transition"
@@ -1336,9 +1379,9 @@ function VaultScreen(props: {
         </div>
       )}
 
-      <main className={`mx-auto max-w-6xl px-4 py-6 ${editorOpen ? 'lg:pr-[420px]' : ''}`}>
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <h2 className="font-semibold text-[var(--vc-text)]">
+      <main className={`mx-auto max-w-6xl px-4 py-8 sm:px-6 ${editorOpen ? 'lg:pr-[420px]' : ''}`}>
+        <div className="mb-6 flex items-center justify-between gap-3">
+          <h2 className="text-xl font-semibold tracking-tight sm:text-2xl">
             Saved Logins
             <span className="ml-2 rounded-full bg-[var(--vc-panel-2)] px-2 py-0.5 text-xs text-[var(--vc-muted)]">
               {filtered.length}
@@ -1354,7 +1397,7 @@ function VaultScreen(props: {
             <button
               type="button"
               onClick={() => { setEditorOpen(true); setEditingId(null); setPrefill(null); }}
-              className="rounded-xl bg-indigo-500 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-400 transition"
+              className="rounded-xl bg-teal-700 px-3 py-2 text-xs font-semibold text-white hover:bg-teal-800 transition"
             >
               Add Login
             </button>
@@ -1362,7 +1405,7 @@ function VaultScreen(props: {
         </div>
 
         {filtered.length === 0 ? (
-          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--vc-border)] py-16 text-center">
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-[var(--vc-border)] bg-[var(--vc-panel)] py-20 shadow-sm text-center">
             <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--vc-panel)] text-[var(--vc-muted)] mb-3">
               <IconLock />
             </div>
@@ -1480,7 +1523,7 @@ function VaultScreen(props: {
                       value={fieldMap[key]}
                       onChange={(e) => setFieldMap((m) => ({ ...m, [key]: e.target.value }))}
                       disabled={csvImporting}
-                      className="flex-1 rounded-xl bg-[var(--vc-panel-2)] border border-[var(--vc-border)] px-3 py-2 text-sm text-[var(--vc-text)] outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500/30 transition disabled:opacity-50"
+                      className="flex-1 rounded-xl bg-[var(--vc-panel-2)] border border-[var(--vc-border)] px-3 py-2 text-sm text-[var(--vc-text)] outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500/30 transition disabled:opacity-50"
                     >
                       <option value="">— skip —</option>
                       {csvHeaders.map((h) => (
@@ -1571,7 +1614,7 @@ function VaultScreen(props: {
                     setCsvImporting(false);
                   }
                 }}
-                className="rounded-xl bg-indigo-500 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-400 disabled:opacity-50 disabled:cursor-not-allowed transition"
+                className="rounded-xl bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50 disabled:cursor-not-allowed transition"
               >
                 {csvImporting ? 'Importing…' : `Import ${csvAllRows.length} row${csvAllRows.length !== 1 ? 's' : ''}`}
               </button>
@@ -1605,13 +1648,7 @@ function VaultScreen(props: {
               <button
                 type="button"
                 disabled={clearBusy}
-                onClick={async () => {
-                  const csv = buildLoginsCsv(props.vault.items);
-                  const stamp = new Date().toISOString().slice(0, 10);
-                  const pw = window.prompt('Set a password to protect the ZIP backup:') ?? '';
-                  if (!pw) return;
-                  await downloadZipCsv(`vaultcode-backup-${stamp}.zip`, `vaultcode-backup-${stamp}.csv`, csv, pw);
-                }}
+                onClick={() => openExport('backup')}
                 className="flex items-center gap-2 rounded-lg bg-amber-500/20 border border-amber-500/40 px-3 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-500/30 disabled:opacity-50 transition"
               >
                 <IconDownload />
@@ -1737,10 +1774,10 @@ export default function Home() {
   }, [token, vaultRetry]);
 
   async function persist(nextVault: VaultBlobV1, pwd: string) {
-    if (!token) return;
+    if (!token || !pwd) throw new Error('Unlock the vault before saving.');
     const payload = encryptVault({ ...nextVault, updatedAt: nowIso() }, pwd);
-    setRemoteEncryptedVault(payload);
     await apiPutVault(token, payload, 1);
+    setRemoteEncryptedVault(payload);
   }
 
   async function handleAuthSubmit() {
@@ -1763,12 +1800,11 @@ export default function Home() {
 
   async function handleCreateVault() {
     setUnlockError(null);
-    if (!masterPassword || masterPassword.length < 4) { setUnlockError('Master password minimum 4 characters.'); return; }
+    if (!masterPassword || masterPassword.length < 12) { setUnlockError('Master password minimum 12 characters.'); return; }
     const empty = createEmptyVault();
     await persist(empty, masterPassword);
     setVault(empty);
     setIsUnlocked(true);
-    setMasterPassword('');
   }
 
   function handleUnlock() {
@@ -1784,6 +1820,45 @@ export default function Home() {
       setUnlockError('Wrong master password.');
     }
   }
+
+  const [lockMinutes, setLockMinutes] = useState(5);
+  useEffect(() => {
+    const load = () => {
+      const value = Number(localStorage.getItem('vc_lock_minutes'));
+      setLockMinutes([1, 5, 15].includes(value) ? value : 5);
+    };
+    load();
+    window.addEventListener('storage', load);
+    return () => window.removeEventListener('storage', load);
+  }, []);
+
+  useEffect(() => {
+    if (!isUnlocked) return;
+    const duration = lockMinutes * 60000;
+    let deadline = Date.now() + duration;
+    let timer: ReturnType<typeof setTimeout>;
+    function check() {
+      clearTimeout(timer);
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) handleLock();
+      else timer = setTimeout(check, remaining);
+    }
+    function activity(event: Event) {
+      if (event.isTrusted && Date.now() < deadline) deadline = Date.now() + duration;
+      check();
+    }
+    const events = ['pointerdown', 'pointermove', 'keydown', 'wheel'];
+    events.forEach(type => window.addEventListener(type, activity, { passive: true }));
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('pageshow', check);
+    check();
+    return () => {
+      clearTimeout(timer);
+      events.forEach(type => window.removeEventListener(type, activity));
+      document.removeEventListener('visibilitychange', check);
+      window.removeEventListener('pageshow', check);
+    };
+  }, [isUnlocked, lockMinutes]);
 
   function handleLock() {
     setIsUnlocked(false);
@@ -1877,6 +1952,11 @@ export default function Home() {
   return (
     <VaultScreen
       vault={vault ?? createEmptyVault()}
+      lockMinutes={lockMinutes}
+      changeLockMinutes={(minutes) => {
+        localStorage.setItem('vc_lock_minutes', String(minutes));
+        setLockMinutes(minutes);
+      }}
       onLock={handleLock}
       onUpsert={(form) => void handleUpsertLogin(form)}
       onDelete={(id) => void handleDelete(id)}

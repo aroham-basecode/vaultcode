@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS auth_otps (
   user_id VARCHAR(32) NOT NULL,
   purpose ENUM('verify_email','reset_password') NOT NULL,
   code_hash VARCHAR(64) NOT NULL,
+  attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
   expires_at DATETIME(3) NOT NULL,
   used_at DATETIME(3) NULL,
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
@@ -57,3 +58,12 @@ CREATE TABLE IF NOT EXISTS vault_items (
   KEY idx_vault_items_user_deleted (user_id, deleted_at),
   CONSTRAINT fk_vault_items_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
+
+-- Existing OTP tables need the same attempt counter as new installations.
+SET @otp_column_sql := IF(EXISTS(
+  SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
+    AND TABLE_NAME = 'auth_otps' AND COLUMN_NAME = 'attempts'
+), 'SELECT 1', 'ALTER TABLE auth_otps ADD COLUMN attempts TINYINT UNSIGNED NOT NULL DEFAULT 0');
+PREPARE otp_column_stmt FROM @otp_column_sql;
+EXECUTE otp_column_stmt;
+DEALLOCATE PREPARE otp_column_stmt;

@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS auth_otps (
   user_id VARCHAR(32) NOT NULL,
   purpose ENUM('verify_email','reset_password') NOT NULL,
   code_hash VARCHAR(64) NOT NULL,
+  attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
   expires_at DATETIME(3) NOT NULL,
   used_at DATETIME(3) NULL,
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
