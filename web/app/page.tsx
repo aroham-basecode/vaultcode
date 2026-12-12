@@ -36,16 +36,33 @@ function formatDateShort(iso: string | undefined): string {
   return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: '2-digit' });
 }
 
+const groupRules: [string, RegExp][] = [
+  ['Clients', /\bclients?\b/],
+  ['Banking', /\b(bank|banking|hdfc\w*|icici\w*|sbi|axisbank|kotak|paytm|phonepe|gpay|upi|wallet|transferwise|wise|paypal|stripe|razorpay|payoneer)\b/],
+  ['Google', /\b(google\w*|gmail|g suite|youtube|youtu\.be|blogger|firebase)\b/],
+  ['Social', /\b(facebook|instagram|whatsapp|meta|twitter|x\.com|linkedin|reddit|telegram|pinterest|discord|snapchat)\b/],
+  ['WordPress', /\b(wordpress|wp-admin|wp-login|woocommerce)\b/],
+  ['Hosting', /\b(aws|amazonaws|azure|gcp|cloud|cloudflare|digitalocean|hostinger|cpanel|server|ssh|vps|godaddy|namecheap|vercel|netlify|plesk|bluehost)\b/],
+  ['Email', /\b(email|mail|webmail|outlook|hotmail|protonmail|yahoomail|imap|smtp)\b/],
+  ['Work', /\b(github|gitlab|bitbucket|jira|confluence|atlassian|slack|microsoft|office365|notion|trello|figma|canva|zoom)\b/],
+  ['Entertainment', /\b(netflix|primevideo|hotstar|spotify|music|stream)\b/],
+  ['Shopping', /\b(shopping|amazon|flipkart|myntra|store|shopify|ebay)\b/],
+];
+
 function autoCategoryFor(item: Partial<Pick<VaultItem, 'title' | 'url' | 'host'>>): string {
-  const s = `${item.title ?? ''} ${item.url ?? ''} ${item.host ?? ''}`.toLowerCase();
-  if (/(gmail|google|g suite|youtube)/.test(s)) return 'Google';
-  if (/(facebook|instagram|whatsapp|meta|twitter|x\.com|linkedin)/.test(s)) return 'Social';
-  if (/(bank|hdfc|icici|sbi|axis|kotak|paytm|phonepe|gpay|upi|wallet)/.test(s)) return 'Banking';
-  if (/(aws|azure|gcp|cloud|digitalocean|hostinger|cpanel|server|ssh|vps)/.test(s)) return 'Hosting';
-  if (/(github|gitlab|bitbucket|jira|confluence)/.test(s)) return 'Work';
-  if (/(netflix|primevideo|hotstar|spotify|music|stream)/.test(s)) return 'Entertainment';
-  if (/(email|mail)/.test(s)) return 'Email';
-  if (/(shopping|amazon|flipkart|myntra|store)/.test(s)) return 'Shopping';
+  // Match only the site and title, never email addresses or URL query parameters.
+  let host = item.host || '';
+  if (item.url) {
+    try {
+      host += ' ' + new URL(item.url.includes('://') ? item.url : 'https://' + item.url).hostname;
+    } catch {
+      // Imported URLs may be incomplete.
+    }
+  }
+  const site = (host + ' ' + (item.title || '')).toLowerCase().replace(/_/g, ' ');
+  for (const [group, pattern] of groupRules) {
+    if (pattern.test(site)) return group;
+  }
   return 'General';
 }
 
@@ -114,7 +131,7 @@ const VAULT_FIELDS: { key: FieldMapKey; label: string; hint: string }[] = [
   { key: 'password', label: 'Password', hint: 'Login password' },
   { key: 'url',      label: 'URL',      hint: 'Login page address' },
   { key: 'host',     label: 'Host',     hint: 'Domain name' },
-  { key: 'category', label: 'Category', hint: 'Folder / group (optional)' },
+  { key: 'category', label: 'Group', hint: 'Folder / group (optional)' },
 ];
 
 function autoDetectFieldMap(headers: string[]): FieldMap {
@@ -131,11 +148,17 @@ function autoDetectFieldMap(headers: string[]): FieldMap {
   };
 }
 
-function buildLoginsCsv(items: VaultItem[]): string {
-  const headers = ['Title', 'Username', 'Password', 'Host', 'Login URL'];
+function loginGroup(item: VaultItem) {
+  const saved = item.category?.trim();
+  if (item.manualGroup || (saved && saved.toLowerCase() !== 'general')) return saved || 'General';
+  return autoCategoryFor(item);
+}
+
+function buildLoginsCsv(items: VaultItem[], includePasswords = false): string {
+  const headers = ['Title', 'Username', 'Password', 'Host', 'Login URL', 'Group'];
   const rows = items
     .filter((i) => i.type === 'login')
-    .map((i) => [i.title ?? '', i.username ?? '', i.password ? '********' : '', i.host ?? '', i.url ?? '']);
+    .map((i) => [i.title ?? '', i.username ?? '', includePasswords ? i.password ?? '' : i.password ? '********' : '', i.host ?? '', i.url ?? '', loginGroup(i)]);
   const lines = [headers, ...rows].map((row) => row.map((v) => csvEscape(String(v ?? ''))).join(','));
   return lines.join('\n') + '\n';
 }
@@ -244,6 +267,14 @@ function IconCopy({ done }: { done?: boolean }) {
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
       <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </svg>
+  );
+}
+
+function IconFolder() {
+  return (
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
+      <path d="M3 5a1 1 0 0 1 1-1h6l3 3h7a1 1 0 0 1 1 1v11H3z" />
     </svg>
   );
 }
@@ -835,7 +866,6 @@ function VaultCard(props: {
   health?: {
     isWeak: boolean;
     reusedCount: number;
-    autoCategory: string;
   };
 }) {
   const [revealed, setRevealed] = useState(false);
@@ -843,7 +873,7 @@ function VaultCard(props: {
   const initials = (props.item.title || '?').slice(0, 2).toUpperCase();
   const color = avatarColor(props.item.title);
   const openUrl = props.item.url || (props.item.host ? `https://${props.item.host}` : null);
-  const effectiveCategory = (props.item.category && props.item.category.trim()) ? props.item.category.trim() : props.health?.autoCategory;
+  const effectiveCategory = loginGroup(props.item);
 
   return (
     <div className="group rounded-xl bg-[var(--vc-panel)] border border-[var(--vc-border)] px-3 py-2.5 hover:border-[var(--vc-border-2)] transition">
@@ -1032,7 +1062,7 @@ function AddLoginForm(props: {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [url, setUrl] = useState('');
-  const [category, setCategory] = useState('');
+  const [category, setCategory] = useState(props.prefill?.category ?? '');
   const [showPw, setShowPw] = useState(false);
   const strength = password ? getStrength(password) : null;
 
@@ -1046,16 +1076,11 @@ function AddLoginForm(props: {
     if (typeof props.prefill.category === 'string') setCategory(props.prefill.category);
   }, [props.prefill]);
 
-  useEffect(() => {
-    if (props.editingId) return;
-    if (category.trim()) return;
-    setCategory(autoCategoryFor({ title, url, host }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [title, url, host]);
+  const suggestedGroup = autoCategoryFor({ title, url, host });
 
   function handleSave() {
     if (!title.trim()) return;
-    props.onSave({ id: props.editingId ?? undefined, title, host, username, password, url, category });
+    props.onSave({ id: props.editingId ?? undefined, title, host, username, password, url, category: category.trim() || suggestedGroup });
     setTitle(''); setHost(''); setUsername(''); setPassword(''); setUrl(''); setCategory('');
   }
 
@@ -1081,7 +1106,12 @@ function AddLoginForm(props: {
       </div>
       <div className="space-y-3">
         <FormField label="Title" value={title} onChange={setTitle} placeholder="e.g. Gmail" />
-        <FormField label="Category" value={category} onChange={setCategory} placeholder="e.g. Banking" />
+        <label className="block text-sm font-medium">Group
+          <input list="vault-groups" value={category} onChange={e => setCategory(e.target.value)}
+            placeholder={'Auto · ' + suggestedGroup}
+            className="mt-1.5 w-full rounded-xl border border-[var(--vc-border)] bg-[var(--vc-panel-2)] px-3 py-2.5" />
+          <span className="mt-1 block text-xs text-[var(--vc-muted)]">Choose a group or type a new name.</span>
+        </label>
         <FormField label="Username / Email" value={username} onChange={setUsername} placeholder="e.g. admin" />
         <div>
           <label className="text-xs font-semibold uppercase tracking-wide text-[var(--vc-muted)]">Password</label>
@@ -1158,6 +1188,7 @@ function VaultScreen(props: {
   onUpsert: (form: { id?: string; title: string; host: string; username: string; password: string; url: string; category: string }) => void;
   onDelete: (id: string) => void;
   onClearAll: () => Promise<void>;
+  onMove: (ids: Set<string>, group?: string) => Promise<void>;
   onImportRows: (items: VaultItem[]) => Promise<void>;
   lockMinutes: number;
   changeLockMinutes: (minutes: number) => void;
@@ -1189,19 +1220,21 @@ function VaultScreen(props: {
   const [fieldMap, setFieldMap] = useState<FieldMap>({ title: '', username: '', password: '', url: '', host: '', category: '' });
   const [csvImporting, setCsvImporting] = useState(false);
   const [lastImportCount, setLastImportCount] = useState(0);
-  const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+  const clearDialog = useRef<HTMLDialogElement>(null);
+  const [clearError, setClearError] = useState('');
   const [clearBusy, setClearBusy] = useState(false);
   const [backupChecked, setBackupChecked] = useState(false);
 
   function openClearConfirm() {
     setBackupChecked(false);
-    setClearConfirmOpen(true);
+    setClearError('');
+    clearDialog.current?.showModal();
   }
 
   function closeClearConfirm() {
     if (clearBusy) return;
     setBackupChecked(false);
-    setClearConfirmOpen(false);
+    clearDialog.current?.close();
   }
 
   function handleQuickFill(item: VaultItem) {
@@ -1225,16 +1258,67 @@ function VaultScreen(props: {
     setThemeState(next);
   }
 
+  const preview = useRef<HTMLDialogElement>(null);
+  const suggestions = useMemo(() => {
+    const counts = new Map<string, number>();
+    const ids = new Set<string>();
+    for (const item of props.vault.items) {
+      const name = loginGroup(item);
+      if (name === 'General' || name === item.category?.trim()) continue;
+      ids.add(item.id);
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    return { counts, ids };
+  }, [props.vault.items]);
+  const [group, setGroup] = useState('');
+  const [selected, setSelected] = useState(new Set<string>());
+  const [destination, setDestination] = useState('');
+  const [moving, setMoving] = useState(false);
+  const [moveError, setMoveError] = useState('');
+  const groups = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of props.vault.items) {
+      const name = loginGroup(item);
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    return [...counts].sort(([a], [b]) => a.localeCompare(b));
+  }, [props.vault.items]);
+  const activeGroup = groups.some(([name]) => name === group) ? group : '';
   const filtered = useMemo(() => {
     const q = search.toLowerCase().trim();
-    if (!q) return props.vault.items;
-    return props.vault.items.filter((i) =>
-      [i.title, i.username, i.url, i.host].some((f) => f?.toLowerCase().includes(q))
-    );
-  }, [props.vault.items, search]);
+    return props.vault.items.filter(item => {
+      const name = loginGroup(item);
+      if (activeGroup && activeGroup !== name) return false;
+      return !q || [item.title, item.username, item.url, item.host, name]
+        .some(value => value?.toLowerCase().includes(q));
+    });
+  }, [props.vault.items, search, activeGroup]);
+
+  function clearSelection() {
+    setSelected(new Set());
+    setDestination('');
+    setMoveError('');
+  }
+
+  async function moveSelected() {
+    const name = destination.trim();
+    if (!name || !selected.size || moving) return;
+    setMoving(true);
+    try {
+      await props.onMove(selected, name);
+      clearSelection();
+      setSearch('');
+      setGroup(name);
+    } catch {
+      setMoveError('Move failed. Check your connection and try again.');
+    } finally {
+      setMoving(false);
+    }
+  }
 
   return (
-    <div className="min-h-screen bg-[var(--vc-bg)] text-[var(--vc-text)]">
+    <div aria-busy={moving} className="min-h-screen bg-[var(--vc-bg)] text-[var(--vc-text)]">
+      {moving && <div className="fixed inset-0 z-50 cursor-wait bg-black/10" />}
       <dialog ref={exportDialog} aria-labelledby="export-title"
         onClose={e => e.currentTarget.querySelector('form')?.reset()}
         className="fixed inset-0 m-auto w-[min(24rem,90vw)] rounded-2xl border border-[var(--vc-border)] bg-[var(--vc-panel)] p-6 text-[var(--vc-text)] backdrop:bg-black/65">
@@ -1246,7 +1330,7 @@ function VaultScreen(props: {
           const name = 'vaultcode-' + exportKind.current + '-' + new Date().toISOString().slice(0, 10);
           setExportBusy(true);
           try {
-            await downloadZipCsv(name + '.zip', name + '.csv', buildLoginsCsv(props.vault.items), password);
+            await downloadZipCsv(name + '.zip', name + '.csv', buildLoginsCsv(props.vault.items, exportKind.current === 'backup'), password);
             exportDialog.current?.close();
           } catch {
             setExportError('Download failed. Please try again.');
@@ -1282,8 +1366,8 @@ function VaultScreen(props: {
             <input
               className="w-full rounded-xl bg-[var(--vc-panel)] border border-[var(--vc-border)] pl-9 pr-3 py-2 text-sm text-[var(--vc-text)] placeholder:text-[var(--vc-muted-2)] outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500/30 transition"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search logins…"
+              onChange={(e) => { clearSelection(); setSearch(e.target.value); }}
+              placeholder="Search logins or groups…"
             />
           </div>
 
@@ -1338,11 +1422,11 @@ function VaultScreen(props: {
               <button
                 type="button"
                 onClick={openClearConfirm}
-                className="rounded-xl border border-red-500/30 bg-[var(--vc-panel)] px-3 py-2 text-xs font-medium text-red-500 hover:bg-red-500/10 transition"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/30 bg-[var(--vc-panel)] px-3 py-2 text-xs font-medium text-red-500 hover:bg-red-500/10 transition"
                 title="Clear all logins"
                 aria-label="Clear all logins"
               >
-                Clear All
+                <IconTrash /> Clear All
               </button>
             )}
             <label className="flex items-center gap-2 text-sm">
@@ -1357,7 +1441,7 @@ function VaultScreen(props: {
               title="Lock"
               aria-label="Lock"
             >
-              Lock
+              <IconLock />
             </button>
             <button
               onClick={props.onLogout}
@@ -1380,7 +1464,55 @@ function VaultScreen(props: {
       )}
 
       <main className={`mx-auto max-w-6xl px-4 py-8 sm:px-6 ${editorOpen ? 'lg:pr-[420px]' : ''}`}>
-        <div className="mb-6 flex items-center justify-between gap-3">
+        <datalist id="vault-groups">
+          {Array.from(new Set(['Google', 'Clients', 'Personal', 'Work', 'Banking', 'Hosting', ...groups.map(([name]) => name)]))
+            .map(name => <option key={name} value={name} />)}
+        </datalist>
+        {suggestions.ids.size > 0 && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--vc-border)] bg-[var(--vc-panel)] px-4 py-3 text-sm">
+            <span>Auto-grouped {suggestions.ids.size} existing {suggestions.ids.size === 1 ? 'login' : 'logins'} by site and title.</span>
+            <button className="flex items-center gap-2 font-semibold text-teal-600" onClick={() => {
+              setMoveError('');
+              preview.current?.showModal();
+            }}><IconWand /> Review groups</button>
+          </div>
+        )}
+        <dialog ref={preview} aria-labelledby="auto-title" onCancel={e => { if (moving) e.preventDefault(); }}
+          className="fixed inset-0 m-auto max-h-[85svh] w-[min(26rem,92vw)] overflow-auto rounded-2xl bg-[var(--vc-panel)] p-6 text-[var(--vc-text)] backdrop:bg-black/60">
+          <h2 id="auto-title" className="text-xl font-semibold">Save automatic groups?</h2>
+          <p className="my-3 text-sm text-[var(--vc-muted)]">Only unassigned and General logins are included. Your custom groups stay as they are.</p>
+          {[...suggestions.counts].map(([name, count]) => (
+            <div key={name} className="flex justify-between border-b border-[var(--vc-border)] py-2"><span>{name}</span><span>{count}</span></div>
+          ))}
+          {moveError && <p role="alert">{moveError}</p>}
+          <div className="mt-5 flex justify-end gap-4">
+            <button disabled={moving} onClick={() => preview.current?.close()}>Cancel</button>
+            <button disabled={moving} className="rounded-xl bg-teal-700 px-4 py-2 text-white" onClick={async () => {
+              setMoving(true);
+              try {
+                await props.onMove(suggestions.ids);
+                clearSelection();
+                preview.current?.close();
+              } catch {
+                setMoveError('Could not save groups. Please try again.');
+              } finally {
+                setMoving(false);
+              }
+            }}>Save groups</button>
+          </div>
+        </dialog>
+        <nav aria-label="Login groups" className="mb-6 flex max-h-40 flex-wrap gap-2 overflow-y-auto">
+          {([['', props.vault.items.length], ...groups] as [string, number][]).map(([name, count]) => (
+            <button key={name} aria-pressed={activeGroup === name}
+              onClick={() => { clearSelection(); setGroup(name); setSearch(''); }}
+              className="flex max-w-full items-center gap-2 rounded-full border border-[var(--vc-border)] bg-[var(--vc-panel)] px-4 py-2 text-sm font-medium aria-pressed:border-teal-700 aria-pressed:bg-teal-700 aria-pressed:text-white">
+              <IconFolder />
+              <span className="truncate">{name || 'All logins'}</span>
+              <span className="text-xs tabular-nums opacity-80">{count}</span>
+            </button>
+          ))}
+        </nav>
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-xl font-semibold tracking-tight sm:text-2xl">
             Saved Logins
             <span className="ml-2 rounded-full bg-[var(--vc-panel-2)] px-2 py-0.5 text-xs text-[var(--vc-muted)]">
@@ -1390,20 +1522,40 @@ function VaultScreen(props: {
 
           <div className="flex items-center gap-2">
             {search && (
-              <button onClick={() => setSearch('')} className="text-xs text-[var(--vc-muted)] hover:text-[var(--vc-text)] transition">
+              <button onClick={() => { clearSelection(); setSearch(''); }} className="text-xs text-[var(--vc-muted)] hover:text-[var(--vc-text)] transition">
                 Clear search
               </button>
             )}
             <button
               type="button"
-              onClick={() => { setEditorOpen(true); setEditingId(null); setPrefill(null); }}
-              className="rounded-xl bg-teal-700 px-3 py-2 text-xs font-semibold text-white hover:bg-teal-800 transition"
+              onClick={() => { clearSelection(); setEditorOpen(true); setEditingId(null); setPrefill({ category: activeGroup }); }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3 py-2 text-xs font-semibold text-white hover:bg-teal-800 transition"
             >
-              Add Login
+              <IconPlus /> Add Login
             </button>
           </div>
         </div>
 
+        {filtered.length > 0 && (
+          <div className="mb-4 flex flex-wrap items-center gap-3 text-sm">
+            <label className="flex items-center gap-2">
+              <input type="checkbox" className="size-4 accent-teal-700"
+                checked={filtered.every(item => selected.has(item.id))}
+                onChange={e => setSelected(new Set(e.target.checked ? filtered.map(item => item.id) : []))} />
+              Select all
+            </label>
+            {selected.size > 0 && <>
+              <span>{selected.size} selected</span>
+              <input list="vault-groups" aria-label="Destination group" placeholder="Existing or new group"
+                value={destination} onChange={e => setDestination(e.target.value)}
+                className="min-w-0 rounded-lg border border-[var(--vc-border)] bg-[var(--vc-panel)] px-3 py-2" />
+              <button className="rounded-lg bg-teal-700 px-4 py-2 font-medium text-white disabled:opacity-50"
+                disabled={moving || !destination.trim()} onClick={moveSelected}>{moving ? 'Moving…' : 'Move to group'}</button>
+              <button onClick={clearSelection}>Cancel</button>
+              {moveError && <span role="alert">{moveError}</span>}
+            </>}
+          </div>
+        )}
         {filtered.length === 0 ? (
           <div className="flex flex-col items-center justify-center rounded-2xl border border-[var(--vc-border)] bg-[var(--vc-panel)] py-20 shadow-sm text-center">
             <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--vc-panel)] text-[var(--vc-muted)] mb-3">
@@ -1419,14 +1571,22 @@ function VaultScreen(props: {
         ) : (
           <div className="space-y-1.5">
             {filtered.map((item) => (
+              <div key={item.id} className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-2">
+              <input type="checkbox" className="mt-5 size-4 accent-teal-700" aria-label={'Select ' + item.title}
+                checked={selected.has(item.id)} onChange={e => {
+                  const next = new Set(selected);
+                  if (e.target.checked) next.add(item.id);
+                  else next.delete(item.id);
+                  setSelected(next);
+                }} />
               <VaultCard
-                key={item.id}
                 item={item}
                 expanded={expandedId === item.id}
                 onToggle={() => setExpandedId((cur) => (cur === item.id ? null : item.id))}
                 onQuickFill={handleQuickFill}
                 onEdit={() => {
                   setEditorOpen(true);
+                  clearSelection();
                   setEditingId(item.id);
                   setPrefill({
                     title: item.title ?? '',
@@ -1434,17 +1594,17 @@ function VaultScreen(props: {
                     username: item.username ?? '',
                     password: item.password ?? '',
                     url: item.url ?? '',
-                    category: item.category ?? '',
+                    category: loginGroup(item),
                   });
                   if (expandedId !== item.id) setExpandedId(item.id);
                 }}
-                onDelete={() => props.onDelete(item.id)}
+                onDelete={() => { clearSelection(); props.onDelete(item.id); }}
                 health={{
                   isWeak: Boolean(item.password && (getStrength(item.password).score <= 2)),
                   reusedCount: item.password ? (reuseMap.get(item.password) ?? 0) : 0,
-                  autoCategory: autoCategoryFor(item),
                 }}
               />
+              </div>
             ))}
           </div>
         )}
@@ -1623,33 +1783,33 @@ function VaultScreen(props: {
         </div>
       )}
 
-      {clearConfirmOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={closeClearConfirm} />
-          <div className="relative w-full max-w-sm rounded-2xl bg-[var(--vc-panel)] border border-[var(--vc-border)] p-6 shadow-2xl">
-
-            <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-red-500/15 text-2xl">
-              ⚠️
+      <dialog ref={clearDialog} role="alertdialog" aria-labelledby="clear-title" aria-describedby="clear-description"
+        onCancel={event => { if (clearBusy) event.preventDefault(); }}
+        className="fixed inset-0 m-auto max-h-[90svh] w-[min(26rem,92vw)] overflow-y-auto rounded-2xl border border-[var(--vc-border)] bg-[var(--vc-panel)] p-6 text-[var(--vc-text)] shadow-2xl backdrop:bg-black/70 backdrop:backdrop-blur-sm">
+            <div className="mb-4 grid size-12 place-items-center rounded-2xl bg-red-500/15 text-red-500">
+              <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 3 2 21h20L12 3ZM12 9v5m0 3v.1" />
+              </svg>
             </div>
-            <h2 className="text-base font-bold text-[var(--vc-text)]">Clear All Logins?</h2>
-            <p className="mt-2 text-sm text-[var(--vc-muted)] leading-relaxed">
+            <h2 id="clear-title" className="text-xl font-semibold">Clear all logins?</h2>
+            <p id="clear-description" className="mt-2 text-sm text-[var(--vc-muted)] leading-relaxed">
               This will permanently delete all{' '}
               <span className="font-semibold text-[var(--vc-text)]">
                 {props.vault.items.length} saved login{props.vault.items.length !== 1 ? 's' : ''}
               </span>{' '}
-              from your vault. <span className="font-semibold text-red-400">This cannot be undone.</span>
+              across every group, including logins hidden by filters. <span className="font-semibold text-red-400">This cannot be undone.</span>
             </p>
 
             <div className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3">
               <p className="text-xs font-semibold text-amber-400 mb-2">Step 1 — Save a backup first</p>
-              <p className="text-xs text-amber-300/80 mb-3 leading-relaxed">
-                Download a ZIP backup of your logins before clearing. You can re-import it any time.
+              <p className="text-xs text-[var(--vc-muted)] mb-3 leading-relaxed">
+                The encrypted ZIP includes your passwords. Keep the ZIP password safe.
               </p>
               <button
                 type="button"
                 disabled={clearBusy}
                 onClick={() => openExport('backup')}
-                className="flex items-center gap-2 rounded-lg bg-amber-500/20 border border-amber-500/40 px-3 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-500/30 disabled:opacity-50 transition"
+                className="flex items-center gap-2 rounded-lg bg-amber-500/20 border border-amber-500/40 px-3 py-2 text-xs font-semibold text-[var(--vc-text)] hover:bg-amber-500/30 disabled:opacity-50 transition"
               >
                 <IconDownload />
                 Download ZIP Backup
@@ -1669,6 +1829,7 @@ function VaultScreen(props: {
               </span>
             </label>
 
+            {clearError && <p role="alert" className="mt-3 text-sm text-red-500">{clearError}</p>}
             <div className="mt-4 flex gap-3">
               <button
                 type="button"
@@ -1682,22 +1843,28 @@ function VaultScreen(props: {
                 type="button"
                 disabled={clearBusy || !backupChecked}
                 onClick={async () => {
+                  setClearError('');
                   setClearBusy(true);
                   try {
                     await props.onClearAll();
-                    setClearConfirmOpen(false);
+                    clearSelection();
+                    setSearch('');
+                    setGroup('');
+                    setEditorOpen(false);
+                    setPrefill(null);
+                    clearDialog.current?.close();
+                  } catch {
+                    setClearError('Could not confirm deletion. Check your connection and reload the vault.');
                   } finally {
                     setClearBusy(false);
                   }
                 }}
-                className="flex-1 rounded-xl bg-red-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-400 disabled:opacity-60 disabled:cursor-not-allowed transition"
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-400 disabled:opacity-60 disabled:cursor-not-allowed transition"
               >
-                {clearBusy ? 'Clearing…' : 'Yes, Clear All'}
+                <IconTrash /> {clearBusy ? 'Clearing…' : 'Clear All'}
               </button>
             </div>
-          </div>
-        </div>
-      )}
+      </dialog>
 
       {fillToast && (
         <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 rounded-2xl bg-[var(--vc-panel)] border border-[var(--vc-border)] px-4 py-3 shadow-2xl animate-in fade-in slide-in-from-bottom-2 duration-200">
@@ -1885,6 +2052,7 @@ export default function Home() {
         password: form.password || undefined,
         url: form.url || undefined,
         category: form.category || undefined,
+        manualGroup: Boolean(form.category),
         updatedAt: t,
       }))
       : ([{
@@ -1892,6 +2060,7 @@ export default function Home() {
         host: form.host || undefined, username: form.username || undefined,
         password: form.password || undefined, url: form.url || undefined,
         category: form.category || undefined,
+        manualGroup: Boolean(form.category),
         createdAt: t, updatedAt: t,
       }, ...vault.items]);
     const next = { ...vault, updatedAt: t, items: nextItems };
@@ -1909,8 +2078,8 @@ export default function Home() {
   async function handleClearAll() {
     if (!vault) return;
     const next = { ...vault, updatedAt: nowIso(), items: [] };
-    setVault(next);
     await persist(next, masterPassword);
+    setVault(current => current === vault ? next : current);
   }
 
   async function handleImportRows(items: VaultItem[]) {
@@ -1961,6 +2130,16 @@ export default function Home() {
       onUpsert={(form) => void handleUpsertLogin(form)}
       onDelete={(id) => void handleDelete(id)}
       onClearAll={handleClearAll}
+      onMove={async (ids, category) => {
+        if (!vault) throw new Error('Vault locked');
+        const updatedAt = nowIso();
+        const items = vault.items.map(item => ids.has(item.id)
+          ? { ...item, category: category ?? loginGroup(item), manualGroup: Boolean(category), updatedAt }
+          : item);
+        const next = { ...vault, items, updatedAt };
+        await persist(next, masterPassword);
+        setVault(current => current === vault ? next : current);
+      }}
       onImportRows={handleImportRows}
       onLogout={handleLogout}
     />

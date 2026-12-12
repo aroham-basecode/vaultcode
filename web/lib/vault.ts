@@ -9,6 +9,7 @@ export type VaultItem = {
   url?: string;
   host?: string;
   category?: string;
+  manualGroup?: boolean;
   notes?: string;
   createdAt: string;
   updatedAt: string;
