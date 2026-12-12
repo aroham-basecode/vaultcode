@@ -1188,6 +1188,7 @@ function VaultScreen(props: {
   onUpsert: (form: { id?: string; title: string; host: string; username: string; password: string; url: string; category: string }) => void;
   onDelete: (id: string) => void;
   onClearAll: () => Promise<void>;
+  onAddGroup: (name: string) => Promise<void>;
   onMove: (ids: Set<string>, group?: string) => Promise<void>;
   onImportRows: (items: VaultItem[]) => Promise<void>;
   lockMinutes: number;
@@ -1270,6 +1271,9 @@ function VaultScreen(props: {
     }
     return { counts, ids };
   }, [props.vault.items]);
+  const groupDialog = useRef<HTMLDialogElement>(null);
+  const [groupError, setGroupError] = useState('');
+  const [updatingGroup, setUpdatingGroup] = useState(false);
   const [group, setGroup] = useState('');
   const [selected, setSelected] = useState(new Set<string>());
   const [destination, setDestination] = useState('');
@@ -1277,12 +1281,13 @@ function VaultScreen(props: {
   const [moveError, setMoveError] = useState('');
   const groups = useMemo(() => {
     const counts = new Map<string, number>();
+    for (const name of props.vault.groups ?? []) counts.set(name, 0);
     for (const item of props.vault.items) {
       const name = loginGroup(item);
       counts.set(name, (counts.get(name) ?? 0) + 1);
     }
     return [...counts].sort(([a], [b]) => a.localeCompare(b));
-  }, [props.vault.items]);
+  }, [props.vault.items, props.vault.groups]);
   const activeGroup = groups.some(([name]) => name === group) ? group : '';
   const filtered = useMemo(() => {
     const q = search.toLowerCase().trim();
@@ -1306,6 +1311,7 @@ function VaultScreen(props: {
     setMoving(true);
     try {
       await props.onMove(selected, name);
+      setUpdatingGroup(false);
       clearSelection();
       setSearch('');
       setGroup(name);
@@ -1501,6 +1507,43 @@ function VaultScreen(props: {
             }}>Save groups</button>
           </div>
         </dialog>
+        <dialog ref={groupDialog} aria-labelledby="new-group-title" onCancel={e => { if (moving) e.preventDefault(); }}
+          className="fixed inset-0 m-auto w-[min(24rem,92vw)] rounded-2xl bg-[var(--vc-panel)] p-6 text-[var(--vc-text)] shadow-xl backdrop:bg-black/60">
+          <form onSubmit={async e => {
+            e.preventDefault();
+            if (moving) return;
+            const name = String(new FormData(e.currentTarget).get('group') ?? '').trim();
+            if (!name) return setGroupError('Enter a group name.');
+            if (['All logins', ...groups.map(([key]) => key)].some(key => key.toLowerCase() === name.toLowerCase())) {
+              setGroupError('This group already exists.');
+              return;
+            }
+            setMoving(true);
+            try {
+              await props.onAddGroup(name);
+              clearSelection();
+              setUpdatingGroup(false);
+              setSearch('');
+              setGroup(name);
+              groupDialog.current?.close();
+            } catch {
+              setGroupError('Could not save the group. Please try again.');
+            } finally {
+              setMoving(false);
+            }
+          }}>
+            <h2 id="new-group-title" className="mb-4 text-xl font-semibold">Add Group</h2>
+            <label className="text-sm">Group name
+              <input name="group" required autoComplete="off" placeholder="e.g. Client A" onChange={() => setGroupError('')}
+                className="mt-2 w-full rounded-lg border border-[var(--vc-border)] bg-[var(--vc-panel-2)] px-3 py-2" />
+            </label>
+            {groupError && <p role="alert" className="mt-2 text-sm text-red-500">{groupError}</p>}
+            <div className="mt-5 flex justify-end gap-4">
+              <button type="button" disabled={moving} onClick={() => groupDialog.current?.close()}>Cancel</button>
+              <button disabled={moving} className="rounded-lg bg-teal-700 px-4 py-2 text-white">{moving ? 'Saving…' : 'Create group'}</button>
+            </div>
+          </form>
+        </dialog>
         <nav aria-label="Login groups" className="mb-6 flex max-h-40 flex-wrap gap-2 overflow-y-auto">
           {([['', props.vault.items.length], ...groups] as [string, number][]).map(([name, count]) => (
             <button key={name} aria-pressed={activeGroup === name}
@@ -1520,7 +1563,25 @@ function VaultScreen(props: {
             </span>
           </h2>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--vc-border)] bg-[var(--vc-panel)] px-3 py-2 text-xs font-semibold"
+              onClick={() => {
+                setGroupError('');
+                groupDialog.current?.querySelector('form')?.reset();
+                groupDialog.current?.showModal();
+              }}>
+              <IconFolder /> Add Group
+            </button>
+            {props.vault.items.length > 0 && (
+              <button aria-pressed={updatingGroup} className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--vc-border)] bg-[var(--vc-panel)] px-3 py-2 text-xs font-semibold aria-pressed:border-teal-600"
+                onClick={() => {
+                  clearSelection();
+                  if (!updatingGroup && !filtered.length) { setGroup(''); setSearch(''); }
+                  setUpdatingGroup(!updatingGroup);
+                }}>
+                <IconPencil /> {updatingGroup ? 'Cancel' : 'Update Group'}
+              </button>
+            )}
             {search && (
               <button onClick={() => { clearSelection(); setSearch(''); }} className="text-xs text-[var(--vc-muted)] hover:text-[var(--vc-text)] transition">
                 Clear search
@@ -1528,7 +1589,7 @@ function VaultScreen(props: {
             )}
             <button
               type="button"
-              onClick={() => { clearSelection(); setEditorOpen(true); setEditingId(null); setPrefill({ category: activeGroup }); }}
+              onClick={() => { clearSelection(); setUpdatingGroup(false); setEditorOpen(true); setEditingId(null); setPrefill({ category: activeGroup }); }}
               className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3 py-2 text-xs font-semibold text-white hover:bg-teal-800 transition"
             >
               <IconPlus /> Add Login
@@ -1536,7 +1597,7 @@ function VaultScreen(props: {
           </div>
         </div>
 
-        {filtered.length > 0 && (
+        {updatingGroup && filtered.length > 0 && (
           <div className="mb-4 flex flex-wrap items-center gap-3 text-sm">
             <label className="flex items-center gap-2">
               <input type="checkbox" className="size-4 accent-teal-700"
@@ -1551,7 +1612,6 @@ function VaultScreen(props: {
                 className="min-w-0 rounded-lg border border-[var(--vc-border)] bg-[var(--vc-panel)] px-3 py-2" />
               <button className="rounded-lg bg-teal-700 px-4 py-2 font-medium text-white disabled:opacity-50"
                 disabled={moving || !destination.trim()} onClick={moveSelected}>{moving ? 'Moving…' : 'Move to group'}</button>
-              <button onClick={clearSelection}>Cancel</button>
               {moveError && <span role="alert">{moveError}</span>}
             </>}
           </div>
@@ -1571,14 +1631,14 @@ function VaultScreen(props: {
         ) : (
           <div className="space-y-1.5">
             {filtered.map((item) => (
-              <div key={item.id} className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-2">
-              <input type="checkbox" className="mt-5 size-4 accent-teal-700" aria-label={'Select ' + item.title}
+              <div key={item.id} className={updatingGroup ? 'grid grid-cols-[auto_minmax(0,1fr)] items-start gap-2' : ''}>
+              {updatingGroup && <input type="checkbox" className="mt-5 size-4 accent-teal-700" aria-label={'Select ' + item.title}
                 checked={selected.has(item.id)} onChange={e => {
                   const next = new Set(selected);
                   if (e.target.checked) next.add(item.id);
                   else next.delete(item.id);
                   setSelected(next);
-                }} />
+                }} />}
               <VaultCard
                 item={item}
                 expanded={expandedId === item.id}
@@ -1850,6 +1910,7 @@ function VaultScreen(props: {
                     clearSelection();
                     setSearch('');
                     setGroup('');
+                    setUpdatingGroup(false);
                     setEditorOpen(false);
                     setPrefill(null);
                     clearDialog.current?.close();
@@ -2130,6 +2191,12 @@ export default function Home() {
       onUpsert={(form) => void handleUpsertLogin(form)}
       onDelete={(id) => void handleDelete(id)}
       onClearAll={handleClearAll}
+      onAddGroup={async name => {
+        if (!vault) throw new Error('Vault locked');
+        const next = { ...vault, updatedAt: nowIso(), groups: [...(vault.groups ?? []), name] };
+        await persist(next, masterPassword);
+        setVault(current => current === vault ? next : current);
+      }}
       onMove={async (ids, category) => {
         if (!vault) throw new Error('Vault locked');
         const updatedAt = nowIso();

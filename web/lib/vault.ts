@@ -19,6 +19,7 @@ export type VaultBlobV1 = {
   version: 1;
   updatedAt: string;
   items: VaultItem[];
+  groups?: string[];
 };
 
 export type EncryptedVaultV1 = {
